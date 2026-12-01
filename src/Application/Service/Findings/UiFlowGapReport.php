@@ -36,6 +36,7 @@ final class UiFlowGapReport
     public const FORM_TO_MISSING_ROUTE = 'form-to-missing-route';
     public const ORPHAN_POST = 'orphan-post';
     public const REDIRECT_TO_MISSING_ROUTE = 'redirect-to-missing-route';
+    public const UNREACHABLE_PAGE = 'unreachable-page';
 
     /**
      * @return array{
@@ -166,10 +167,12 @@ final class UiFlowGapReport
             $findings[] = $row;
         }
 
+        $this->unreachablePages($flow, $module, $tests, $findings, $accepted, $allowed, $skipped);
+
         usort($findings, static fn (array $a, array $b): int => [$a['rule'], $a['at'], $a['subject']] <=> [$b['rule'], $b['at'], $b['subject']]);
         usort($accepted, static fn (array $a, array $b): int => [$a['at'], $a['subject']] <=> [$b['at'], $b['subject']]);
         ksort($allowed);
-        $byRule = [self::FORM_TO_MISSING_ROUTE => 0, self::ORPHAN_POST => 0, self::REDIRECT_TO_MISSING_ROUTE => 0];
+        $byRule = [self::FORM_TO_MISSING_ROUTE => 0, self::ORPHAN_POST => 0, self::REDIRECT_TO_MISSING_ROUTE => 0, self::UNREACHABLE_PAGE => 0];
         foreach ($findings as $finding) {
             $byRule[$finding['rule']]++;
         }
@@ -192,6 +195,68 @@ final class UiFlowGapReport
                 'test_code_skipped' => $skipped,
             ],
         ];
+    }
+
+    /**
+     * `unreachable-page` (design 2026-11-18, PR 3): a page no link, form, UI
+     * action or redirect of the graph leads to. Allowed without a word: `/`,
+     * the error pages (`error.*`), a sitemap, a development surface (`/__…`).
+     * Silent for a module whose templates hold a computed link: the graph
+     * cannot tell where that one goes, so it may be the way in. A page with
+     * #[UiEntryPoint(reason: …)] (a bookmark, a link in an email) is accepted.
+     *
+     * @param list<array<string, mixed>> $findings
+     * @param list<array<string, mixed>> $accepted
+     * @param array<string, int> $allowed
+     */
+    private function unreachablePages(UiFlowProjection $flow, ?string $module, ?TestCode $tests, array &$findings, array &$accepted, array &$allowed, int &$skipped): void
+    {
+        $reached = [];
+        $computed = [];
+        foreach ([...$flow->templateEdges(), ...$flow->actionEdges(), ...$flow->redirectEdges()] as $edge) {
+            if ($edge['to'] !== null) {
+                $reached[$edge['to']] = true;
+            }
+            if ($edge['why'] === 'computed') {
+                $computed[$edge['module']] = true;
+            }
+        }
+        $payloads = $flow->payloads();
+        foreach ($flow->pages() as $page) {
+            $payload = $payloads[$page['id']] ?? null;
+            if ($payload === null || isset($reached[$page['id']]) || ($module !== null && $page['module'] !== $module)) {
+                continue;
+            }
+            if ($tests !== null && $tests->contains($payload['file'])) {
+                $skipped++;
+                continue;
+            }
+            $why = match (true) {
+                $page['path'] === '/' => 'home',
+                str_starts_with($page['name'], 'error.') => 'error-page',
+                str_starts_with($page['path'], '/__') => 'internal',
+                str_contains($page['path'], 'sitemap') => 'sitemap',
+                isset($computed[$page['module']]) => 'computed-links',
+                default => null,
+            };
+            $row = [
+                'id' => FindingsReport::findingId('ui-' . self::UNREACHABLE_PAGE, [$page['id']]),
+                'kind' => 'ui_flow',
+                'rule' => self::UNREACHABLE_PAGE,
+                'at' => $flow->relative($payload['file']) . ':' . $payload['line'],
+                'module' => $page['module'],
+                'detail' => sprintf('GET %s (%s) is a page no link, form, UI action or redirect in the graph leads to.', $page['path'], self::shortName($payload['fqcn'])),
+                'subject' => 'GET ' . $page['path'],
+            ];
+            $entry = $payload['metadata']['uiEntryPoint'] ?? null;
+            if (is_string($entry)) {
+                $accepted[] = $row + ['reason' => $entry];
+            } elseif ($why !== null) {
+                $allowed[$why] = ($allowed[$why] ?? 0) + 1;
+            } else {
+                $findings[] = $row;
+            }
+        }
     }
 
     /**

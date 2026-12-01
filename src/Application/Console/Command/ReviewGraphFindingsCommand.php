@@ -50,7 +50,7 @@ final class ReviewGraphFindingsCommand extends BaseCommand
 
     protected function configure(): void
     {
-        $this->addOption('kind', null, InputOption::VALUE_REQUIRED, 'unused, cycles, all, flows (where the graph stops seeing a business flow) or ui (links and forms to no route, POST pages no form reaches); flows and ui are not part of all', 'all');
+        $this->addOption('kind', null, InputOption::VALUE_REQUIRED, 'unused, cycles, all, flows (where the graph stops seeing a business flow) or ui (links, forms and redirects to no route, POST pages no form reaches, pages nothing leads to); flows and ui are not part of all', 'all');
         $this->addOption('min-confidence', null, InputOption::VALUE_REQUIRED, 'Unused classes at or above: high, medium, low', UnusedClassFinder::MEDIUM);
         $this->addOption('module', 'm', InputOption::VALUE_REQUIRED, 'Only unused classes of this module, and loops that touch it');
         $this->addOption('format', null, InputOption::VALUE_REQUIRED, 'text, json, ndjson, markdown', 'text');
