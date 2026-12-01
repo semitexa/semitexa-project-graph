@@ -100,7 +100,13 @@ final class TemplateRenderExtractor implements ExtractorInterface
         /** @var array<string, array{kinds: list<string>, lines: list<int>, names: list<string>}> $edges */
         $edges = [];
         $unresolved = [];
+        /** @var array<string, list<int>> $actions uiaction id => lines that submit to it */
+        $actions = [];
         foreach ($references as $reference) {
+            if ($reference['kind'] === 'submit-action' && $reference['name'] !== null) {
+                $actions[NodeId::forUiAction('form-submit:' . $reference['name'])][] = $reference['line'];
+                continue;
+            }
             if ($reference['name'] === null) {
                 $unresolved[] = ['line' => $reference['line'], 'kind' => $reference['kind'], 'name' => $reference['expression'], 'reason' => 'computed'];
                 continue;
@@ -120,6 +126,15 @@ final class TemplateRenderExtractor implements ExtractorInterface
                 targetId: $target,
                 type:     EdgeType::RendersTemplate,
                 metadata: ['source' => 'template', 'kinds' => $edge['kinds'], 'lines' => $edge['lines'], 'names' => array_values(array_unique($edge['names']))],
+            ));
+        }
+        // A component's form posts to the #[AsFormSubmitAction] its props name.
+        foreach ($actions as $target => $lines) {
+            $result->addEdge(new Edge(
+                sourceId: $fileNode->getId(),
+                targetId: $target,
+                type:     EdgeType::SubmitsTo,
+                metadata: ['source' => 'template', 'lines' => $lines, 'via' => 'submitAction'],
             ));
         }
 
@@ -285,6 +300,12 @@ final class TemplateRenderExtractor implements ExtractorInterface
                 'name' => $literal ? self::text($argument) : null,
                 'expression' => $literal ? '' : self::written($tokens, $at, [Token::BLOCK_END_TYPE, Token::VAR_END_TYPE]),
             ];
+            if ($value === 'component') {
+                $action = self::submitAction($tokens, $i + 2);
+                if ($action !== null) {
+                    $references[] = ['kind' => 'submit-action', 'line' => $token->getLine(), 'name' => $action, 'expression' => ''];
+                }
+            }
         }
 
         return $references;
@@ -361,6 +382,47 @@ final class TemplateRenderExtractor implements ExtractorInterface
         }
 
         return $positional;
+    }
+
+    /**
+     * The form action a component call names in its props, `submitAction: 'name'`
+     * (ui-flow PR 3): a literal string only. A name the template computes is
+     * not guessed. Null when the props name none.
+     *
+     * @param list<Token> $tokens
+     */
+    private static function submitAction(array $tokens, int $from): ?string
+    {
+        $at = self::argument($tokens, $from, 1, 'props');
+        if ($at === null || self::text($tokens[$at]) !== '{' || $tokens[$at]->test(Token::STRING_TYPE)) {
+            return null;
+        }
+        $depth = 0;
+        for ($i = $at; isset($tokens[$i]); $i++) {
+            $token = $tokens[$i];
+            if ($token->test(Token::BLOCK_END_TYPE) || $token->test(Token::VAR_END_TYPE)) {
+                return null;
+            }
+            $value = self::text($token);
+            if (!$token->test(Token::STRING_TYPE)) {
+                $depth += in_array($value, ['(', '[', '{'], true) ? 1 : (in_array($value, [')', ']', '}'], true) ? -1 : 0);
+                if ($depth === 0) {
+                    return null;
+                }
+            }
+            // A key of the props hash itself, bare or quoted, followed by ":".
+            $colon = $tokens[$i + 1] ?? null;
+            $name = $tokens[$i + 2] ?? null;
+            $after = $tokens[$i + 3] ?? null;
+            if ($depth === 1 && $value === 'submitAction' && ($token->test(Token::NAME_TYPE) || $token->test(Token::STRING_TYPE))
+                && $colon !== null && !$colon->test(Token::STRING_TYPE) && self::text($colon) === ':'
+                && $name !== null && $name->test(Token::STRING_TYPE)
+                && $after !== null && !$after->test(Token::STRING_TYPE) && in_array(self::text($after), [',', '}'], true)) {
+                return self::text($name);
+            }
+        }
+
+        return null;
     }
 
     private static function text(Token $token): string

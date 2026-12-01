@@ -278,6 +278,50 @@ final class UiFlowGapReportTest extends TestCase
     }
 
     /**
+     * ui-flow PR 3: a component's form posts to the form action its props
+     * name. A name with no #[AsFormSubmitAction] in the graph is a way the
+     * graph cannot place, not a finding: a project's registry may register it
+     * in code (UiPlayground does). A name the template computes is not guessed.
+     */
+    #[Test]
+    public function a_component_form_posts_to_the_form_action_its_props_name(): void
+    {
+        $action = <<<'PHP'
+            <?php
+            namespace Campaign\Shop;
+
+            use Semitexa\Core\Attribute\AsPayloadHandler;
+            use Semitexa\PlatformUi\Attribute\AsFormSubmitAction;
+
+            #[AsFormSubmitAction(name: 'shop.order.archive')]
+            #[AsPayloadHandler(payload: ArchiveOrdersPayload::class, resource: OrdersResource::class)]
+            final class ArchiveAction {}
+            PHP;
+        $template = "{{ component('platform.form', {title: 'Archive', submitAction: 'shop.order.archive'}, {content: fields}) }}\n"
+            . "{{ component('platform.form', {submitAction: 'shop.order.ghost', showSubmit: true}) }}\n"
+            . "{{ component('platform.form', {submitAction: action}) }}\n"
+            . "{{ component('platform.form', {'submitAction': 'shop.order.ghost'}) }}\n"
+            . "{{ component('platform.card', {title: 'submitAction'}) }}\n";
+        $fixture = self::graphOf(UiFlowProject::withPosts() + [
+            'src/modules/Shop/Application/ArchiveAction.php' => $action,
+            UiFlowProject::TEMPLATES . 'pages/archive.html.twig' => $template,
+        ]);
+
+        $edges = (new \Semitexa\ProjectGraph\Application\Service\UiFlow\UiFlowProjection($fixture->storage))->actionEdges();
+        self::assertSame(
+            [['shop.order.archive', 1, 'exact', 'class:Campaign\\Shop\\ArchiveAction'], ['shop.order.ghost', 2, 'unresolved', null], ['shop.order.ghost', 4, 'unresolved', null]],
+            array_map(static fn (array $edge): array => [$edge['href'], $edge['line'], $edge['confidence'], $edge['to']], $edges),
+            'the computed name and the card title are not read as actions',
+        );
+
+        // Not a finding: the graph does not see an action registered in code.
+        $report = (new UiFlowGapReport())->collect($fixture->storage);
+        $subjects = array_column($report['findings'], 'subject');
+        self::assertContains('GET /nowhere', $subjects, 'the report was read: the fixture plants that finding');
+        self::assertNotContains('submitAction shop.order.ghost', $subjects);
+    }
+
+    /**
      * A form post is as often answered with a redirect or an acknowledgement
      * as with a page, so the answer does not make a payload an API; and a
      * payload that takes a form's own encoding is a form target even when it

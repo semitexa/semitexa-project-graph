@@ -239,6 +239,60 @@ final class UiFlowProjection
     }
 
     /**
+     * Every form a template's component posts to a form action by name
+     * (`submitAction: 'name'`), one row per line: `exact` when an
+     * #[AsFormSubmitAction] of that name is in the graph, `unresolved` when
+     * none is. Unresolved is not a defect: a project's own form action
+     * registry may register the action in code, which the graph does not read.
+     *
+     * @return list<array{kind: string, layer: string, source: string, confidence: string, why: ?string, from: string, template: string, method: string, href: string, to: ?string, route: ?string, at: string, line: int, module: string}>
+     */
+    public function actionEdges(): array
+    {
+        $edges = [];
+        foreach ($this->storage->edges->findByType(EdgeType::SubmitsTo) as $edge) {
+            if (!str_starts_with($edge->getTargetId(), 'uiaction:form-submit:')) {
+                continue;
+            }
+            $template = $this->storage->nodes->findById($edge->getSourceId());
+            if ($template === null || $template->getIsPlaceholder() || ($template->getMetadata()['template'] ?? false) !== true) {
+                continue;
+            }
+            $action = $this->storage->nodes->findById($edge->getTargetId());
+            $declared = $action !== null && !$action->getIsPlaceholder();
+            $to = null;
+            foreach ($declared ? $this->storage->edges->findBySource($edge->getTargetId(), EdgeType::ImplementedBy) : [] as $implemented) {
+                $to = $implemented->getTargetId();
+            }
+            $metadata = $edge->getMetadata();
+            $lines = array_values(array_filter(is_array($metadata['lines'] ?? null) ? $metadata['lines'] : [], 'is_int'));
+            sort($lines);
+            foreach ($lines as $line) {
+                $edges[] = [
+                    'kind' => 'submit-action',
+                    'layer' => self::LAYER_ACTION,
+                    'source' => 'template',
+                    'confidence' => $declared ? RouteMatcher::EXACT : RouteMatcher::UNRESOLVED,
+                    'why' => $declared ? null : 'no #[AsFormSubmitAction] of that name in the graph',
+                    'from' => $template->getId(),
+                    'template' => $template->getId(),
+                    'method' => 'POST',
+                    'href' => substr($edge->getTargetId(), strlen('uiaction:form-submit:')),
+                    'to' => $to,
+                    'route' => null,
+                    'at' => $this->relative($template->getFile()) . ':' . $line,
+                    'line' => $line,
+                    'module' => $template->getModule(),
+                ];
+            }
+        }
+        usort($edges, static fn (array $a, array $b): int
+            => [$a['template'], $a['line'], $a['href']] <=> [$b['template'], $b['line'], $b['href']]);
+
+        return $edges;
+    }
+
+    /**
      * Every redirect a handler states (`redirects_to`), one row per line,
      * matched against the route table as a GET from the handler's module.
      *
