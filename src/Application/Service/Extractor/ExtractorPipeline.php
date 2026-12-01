@@ -140,6 +140,7 @@ final class ExtractorPipeline
             new Attribute\PayloadExtractor(),
             new Attribute\UiNavigationExtractor(),
             new Attribute\HandlerExtractor(),
+            new Attribute\RedirectExtractor(),
             new Attribute\ServiceExtractor(),
             new Attribute\InjectionExtractor(),
             new Attribute\EventExtractor(),

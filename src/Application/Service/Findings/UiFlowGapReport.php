@@ -35,6 +35,7 @@ final class UiFlowGapReport
 {
     public const FORM_TO_MISSING_ROUTE = 'form-to-missing-route';
     public const ORPHAN_POST = 'orphan-post';
+    public const REDIRECT_TO_MISSING_ROUTE = 'redirect-to-missing-route';
 
     /**
      * @return array{
@@ -88,6 +89,38 @@ final class UiFlowGapReport
             ];
         }
 
+        // A handler's redirect to a literal path no GET route answers: one finding per handler and path.
+        $redirects = [];
+        foreach ($flow->redirectEdges() as $edge) {
+            if (($module !== null && $edge['module'] !== $module) || $edge['why'] === null) {
+                continue;
+            }
+            $file = (string) preg_replace('/:\d+\z/', '', $edge['at']);
+            if ($tests !== null && $tests->contains($file)) {
+                $skipped++;
+                continue;
+            }
+            $path = (string) preg_replace('/[?#].*\z/s', '', $edge['href']);
+            $redirects[$edge['handler'] . "\0" . $path] ??= ['edge' => $edge, 'path' => $path, 'file' => $file, 'lines' => []];
+            $redirects[$edge['handler'] . "\0" . $path]['lines'][] = $edge['line'];
+        }
+        foreach ($redirects as $group) {
+            // Lines as numbers: by `at`, file:10 came before file:9 (review, project-graph#48).
+            sort($group['lines']);
+            $edge = $group['edge'];
+            $findings[] = [
+                // Two handlers in one file may redirect to one path: the handler tells them apart (review, project-graph#48).
+                'id' => FindingsReport::findingId('ui-' . self::REDIRECT_TO_MISSING_ROUTE, [$group['file'], $edge['handler'], 'GET ' . $group['path']]),
+                'kind' => 'ui_flow',
+                'rule' => self::REDIRECT_TO_MISSING_ROUTE,
+                'at' => $group['file'] . ':' . $group['lines'][0],
+                'module' => $edge['module'],
+                'detail' => sprintf('%s redirects to %s, and no route answers GET %s.', self::shortName(substr($edge['handler'], strlen('class:'))), $group['path'], $group['path']),
+                'subject' => 'GET ' . $group['path'],
+                'lines' => $group['lines'],
+            ];
+        }
+
         $reached = $flow->submitted($tests);
         // A UI action declared in test code is left out of the reach above: counted, like the test templates and payloads.
         if ($tests !== null) {
@@ -136,7 +169,7 @@ final class UiFlowGapReport
         usort($findings, static fn (array $a, array $b): int => [$a['rule'], $a['at'], $a['subject']] <=> [$b['rule'], $b['at'], $b['subject']]);
         usort($accepted, static fn (array $a, array $b): int => [$a['at'], $a['subject']] <=> [$b['at'], $b['subject']]);
         ksort($allowed);
-        $byRule = [self::FORM_TO_MISSING_ROUTE => 0, self::ORPHAN_POST => 0];
+        $byRule = [self::FORM_TO_MISSING_ROUTE => 0, self::ORPHAN_POST => 0, self::REDIRECT_TO_MISSING_ROUTE => 0];
         foreach ($findings as $finding) {
             $byRule[$finding['rule']]++;
         }

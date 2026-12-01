@@ -56,6 +56,9 @@ final class UiFlowProjection
 
     private ?RouteMatcher $matcher = null;
 
+    /** @var list<array{kind: string, layer: string, source: string, confidence: string, why: ?string, from: string, handler: string, method: string, href: string, to: ?string, route: ?string, at: string, line: int, module: string}>|null see redirectEdges() */
+    private ?array $redirectEdges = null;
+
     /** @var array<string, list<string>>|null source => targets of renders_template */
     private ?array $renders = null;
 
@@ -233,6 +236,55 @@ final class UiFlowProjection
         }
 
         return $edges;
+    }
+
+    /**
+     * Every redirect a handler states (`redirects_to`), one row per line,
+     * matched against the route table as a GET from the handler's module.
+     *
+     * @return list<array{kind: string, layer: string, source: string, confidence: string, why: ?string, from: string, handler: string, method: string, href: string, to: ?string, route: ?string, at: string, line: int, module: string}>
+     */
+    public function redirectEdges(): array
+    {
+        if ($this->redirectEdges !== null) {
+            return $this->redirectEdges;
+        }
+        $matcher = $this->matcher();
+        $edges = [];
+        foreach ($this->storage->edges->findByType(EdgeType::RedirectsTo) as $edge) {
+            $handler = $this->storage->nodes->findById($edge->getSourceId());
+            if ($handler === null || $handler->getIsPlaceholder() || preg_match('/\Aroute:GET:(.*)\z/s', $edge->getTargetId(), $m) !== 1) {
+                continue;
+            }
+            $metadata = $edge->getMetadata();
+            $hrefs = array_values(array_filter(is_array($metadata['hrefs'] ?? null) ? $metadata['hrefs'] : [], 'is_string'));
+            $lines = array_values(is_array($metadata['lines'] ?? null) ? $metadata['lines'] : []);
+            $match = $matcher->match('GET', $m[1], $handler->getModule());
+            foreach ($lines as $i => $line) {
+                $line = is_int($line) ? $line : 0;
+                $edges[] = [
+                    'kind' => 'redirect',
+                    'layer' => self::LAYER_NAVIGATION,
+                    'source' => 'code',
+                    'confidence' => $match['confidence'] ?? RouteMatcher::UNRESOLVED,
+                    'why' => $match === null ? 'no route of that path' : null,
+                    'from' => $handler->getId(),
+                    'handler' => $handler->getId(),
+                    'method' => 'GET',
+                    'href' => count($hrefs) === count($lines) ? $hrefs[$i] : $m[1],
+                    'to' => $match['route']['payload'] ?? null,
+                    'route' => $match !== null ? $match['route']['method'] . ' ' . $match['route']['path'] : null,
+                    'at' => $this->relative($handler->getFile()) . ':' . $line,
+                    'line' => $line,
+                    'module' => $handler->getModule(),
+                ];
+            }
+        }
+        // By file, then line as a number: by the `at` string, file:10 came before file:9.
+        usort($edges, static fn (array $a, array $b): int
+            => [(string) preg_replace('/:\d+\z/', '', $a['at']), $a['line'], $a['href']] <=> [(string) preg_replace('/:\d+\z/', '', $b['at']), $b['line'], $b['href']]);
+
+        return $this->redirectEdges = $edges;
     }
 
     /**

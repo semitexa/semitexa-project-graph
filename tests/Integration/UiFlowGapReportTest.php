@@ -110,6 +110,174 @@ final class UiFlowGapReportTest extends TestCase
     }
 
     /**
+     * A handler's redirect is a way too (ui-flow PR 3): a literal path no GET
+     * route answers is one finding per handler and path, every line kept; a
+     * path that matches, exactly or by pattern, is not; and a target the code
+     * computes or sends off the application is not judged at all.
+     */
+    #[Test]
+    public function a_redirect_to_a_literal_path_no_route_answers_is_one_finding_per_handler_and_path(): void
+    {
+        $handler = <<<'PHP'
+            <?php
+            namespace Campaign\Shop;
+
+            use Semitexa\Core\Attribute\AsPayloadHandler;
+
+            #[AsPayloadHandler(payload: CreateOrderPayload::class, resource: OrdersResource::class)]
+            final class CreateOrderHandler
+            {
+                public function handle(object $payload, object $resource, string $returnTo, int $id): object
+                {
+                    if ($id === 0) {
+                        return $resource->setRedirect('/gone?reason=' . rawurlencode('none'));
+                    }
+                    if ($id === 1) {
+                        return $resource->setRedirect('/gone#top');
+                    }
+                    if ($id === 2) {
+                        return $resource->setRedirect('/orders?created=1');
+                    }
+                    if ($id === 3) {
+                        return $resource->setRedirect('/users/7');
+                    }
+                    if ($id === 4) {
+                        return $resource->setRedirect('/users/' . $id);
+                    }
+                    if ($id === 5) {
+                        return $resource->setRedirect('https://example.com/elsewhere');
+                    }
+
+                    return $resource->setRedirect($returnTo);
+                }
+            }
+            PHP;
+        $fixture = self::graphOf(UiFlowProject::pages() + ['src/modules/Shop/Application/CreateOrderHandler.php' => $handler]);
+
+        $redirects = (new \Semitexa\ProjectGraph\Application\Service\UiFlow\UiFlowProjection($fixture->storage))->redirectEdges();
+        self::assertSame(
+            [['/gone?reason=', 12, null], ['/gone#top', 15, null], ['/orders?created=1', 18, 'GET /orders'], ['/users/7', 21, 'GET /users/{id}']],
+            array_map(static fn (array $edge): array => [$edge['href'], $edge['line'], $edge['route']], $redirects),
+            'the computed /users/ . $id, the other host and $returnTo are not drawn',
+        );
+
+        $report = (new UiFlowGapReport())->collect($fixture->storage);
+        $missing = self::ofRule($report['findings'], UiFlowGapReport::REDIRECT_TO_MISSING_ROUTE);
+        self::assertCount(1, $missing);
+        self::assertSame(
+            ['ui_flow', 'src/modules/Shop/Application/CreateOrderHandler.php:12', 'Shop', 'GET /gone', [12, 15]],
+            [$missing[0]['kind'], $missing[0]['at'], $missing[0]['module'], $missing[0]['subject'], $missing[0]['lines'] ?? null],
+        );
+        self::assertStringContainsString('CreateOrderHandler redirects to /gone, and no route answers GET /gone', $missing[0]['detail']);
+        self::assertSame(1, $report['summary']['by_rule'][UiFlowGapReport::REDIRECT_TO_MISSING_ROUTE]);
+    }
+
+    /**
+     * Review of project-graph#48: a lower-case setredirect() is the same call,
+     * a first-class callable `setRedirect(...)` is no redirect and spoils
+     * nothing else in the file, each line keeps its own query even when two
+     * lines share one, and two handlers of one file redirecting to one path
+     * are two findings with two ids.
+     */
+    #[Test]
+    public function redirects_survive_lower_case_callables_repeated_queries_and_two_handlers_in_one_file(): void
+    {
+        $lower = <<<'PHP'
+            <?php
+            namespace Campaign\Shop;
+
+            #[\Semitexa\Core\Attribute\AsPayloadHandler(payload: UserPayload::class, resource: UserResource::class)]
+            final class LowerCaseHandler
+            {
+                public function handle(object $resource): object
+                {
+                    if ($resource === null) {
+                        return $resource->setRedirect(statusCode: 301, url: '/moved');
+                    }
+
+                    return $resource->setredirect('/lost');
+                }
+            }
+            PHP;
+        $two = <<<'PHP'
+            <?php
+            namespace Campaign\Shop;
+
+            use Semitexa\Core\Attribute\AsPayloadHandler;
+
+            #[AsPayloadHandler(payload: OrdersPayload::class, resource: OrdersResource::class)]
+            final class FirstHandler
+            {
+                public function handle(object $resource, int $n): object
+                {
+                    $later = $resource->setRedirect(...);
+                    if ($n === 1) {
+                        return $resource->setRedirect('/gone?a=1');
+                    }
+                    if ($n === 2) {
+                        return $resource->setRedirect('/gone?a=1');
+                    }
+
+                    return $resource->setRedirect('/gone?a=2');
+                }
+            }
+
+            #[AsPayloadHandler(payload: CreateOrderPayload::class, resource: OrdersResource::class)]
+            final class SecondHandler
+            {
+                public function handle(object $resource): object
+                {
+                    return $resource->setRedirect('/gone');
+                }
+            }
+            PHP;
+        $fixture = self::graphOf(UiFlowProject::pages() + [
+            'src/modules/Shop/Application/LowerCaseHandler.php' => $lower,
+            'src/modules/Shop/Application/TwoHandlers.php' => $two,
+        ]);
+
+        $redirects = (new \Semitexa\ProjectGraph\Application\Service\UiFlow\UiFlowProjection($fixture->storage))->redirectEdges();
+        self::assertSame(
+            ['/moved', '/lost', '/gone?a=1', '/gone?a=1', '/gone?a=2', '/gone'],
+            array_map(static fn (array $edge): string => $edge['href'], $redirects),
+            'the named url argument and the lower-case call are read, the callable is skipped, and each line keeps its own href',
+        );
+
+        $missing = self::ofRule((new UiFlowGapReport())->collect($fixture->storage)['findings'], UiFlowGapReport::REDIRECT_TO_MISSING_ROUTE);
+        self::assertSame(
+            ['GET /moved', 'GET /lost', 'GET /gone', 'GET /gone'],
+            array_column($missing, 'subject'),
+        );
+        $ids = array_column($missing, 'id');
+        self::assertCount(4, array_unique($ids), 'the two handlers of one file have two ids');
+    }
+
+    /** Review of project-graph#48: lines 9 and 10 of one handler, the finding points at 9. */
+    #[Test]
+    public function a_redirect_finding_points_at_its_first_line_by_number(): void
+    {
+        $handler = <<<'PHP'
+            <?php
+            namespace Campaign\Shop;
+
+            #[\Semitexa\Core\Attribute\AsPayloadHandler(payload: UserPayload::class, resource: UserResource::class)]
+            final class NineAndTenHandler
+            {
+                public function handle(object $resource, bool $a): object
+                {
+                    if ($a) { return $resource->setRedirect('/gone'); }
+                    return $resource->setRedirect('/gone');
+                }
+            }
+            PHP;
+        $fixture = self::graphOf(UiFlowProject::pages() + ['src/modules/Shop/Application/NineAndTenHandler.php' => $handler]);
+
+        $missing = self::ofRule((new UiFlowGapReport())->collect($fixture->storage)['findings'], UiFlowGapReport::REDIRECT_TO_MISSING_ROUTE);
+        self::assertCount(1, $missing);
+        self::assertSame(['src/modules/Shop/Application/NineAndTenHandler.php:9', [9, 10]], [$missing[0]['at'], $missing[0]['lines'] ?? null]);
+    }
+
+    /**
      * A form post is as often answered with a redirect or an acknowledgement
      * as with a page, so the answer does not make a payload an API; and a
      * payload that takes a form's own encoding is a form target even when it
