@@ -445,6 +445,11 @@ final class TemplateRenderExtractor implements ExtractorInterface
             if ($depth === 1 && $value === ',') {
                 $expectKey = true;
             }
+            // A spread of another hash at the top level may replace the key, and
+            // which value wins is not stated here: nothing is read (review, project-graph#49).
+            if ($depth === 1 && $value === '...') {
+                return null;
+            }
         }
 
         return null;

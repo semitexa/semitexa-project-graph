@@ -303,7 +303,8 @@ final class UiFlowGapReportTest extends TestCase
             . "{{ component('platform.form', {'submitAction': 'shop.order.ghost'}) }}\n"
             . "{{ component('platform.card', {title: 'submitAction'}) }}\n"
             . "{{ component('platform.card', {title: enabled ? submitAction : 'shop.order.ghost'}) }}\n"
-            . "{{ component('platform.form', {submitAction: 'shop.order.archive'}|merge({submitAction: action})) }}\n";
+            . "{{ component('platform.form', {submitAction: 'shop.order.archive'}|merge({submitAction: action})) }}\n"
+            . "{{ component('platform.form', {submitAction: 'shop.order.archive', ...{submitAction: action}}) }}\n";
         $fixture = self::graphOf(UiFlowProject::withPosts() + [
             'src/modules/Shop/Application/ArchiveAction.php' => $action,
             UiFlowProject::TEMPLATES . 'pages/archive.html.twig' => $template,
@@ -313,7 +314,7 @@ final class UiFlowGapReportTest extends TestCase
         self::assertSame(
             [['shop.order.archive', 1, 'exact', 'class:Campaign\\Shop\\ArchiveAction'], ['shop.order.ghost', 2, 'unresolved', null], ['shop.order.ghost', 4, 'unresolved', null]],
             array_map(static fn (array $edge): array => [$edge['href'], $edge['line'], $edge['confidence'], $edge['to']], $edges),
-            'the computed name, the card title, a ternary in a value and a hash a filter may rewrite are not read as actions',
+            'the computed name, the card title, a ternary in a value, and a hash a filter or a spread may rewrite, are not read as actions',
         );
 
         // Not a finding: the graph does not see an action registered in code.
