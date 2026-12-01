@@ -449,4 +449,163 @@ final class UiFlowGapReportTest extends TestCase
         $other = (new UiFlowGapReport())->collect($fixture->storage, 'Blog');
         self::assertSame([['GET /blog/gone'], 1, 0], [array_column($other['findings'], 'subject'), $other['summary']['ways'], $other['summary']['post_payloads']]);
     }
+
+    /**
+     * PR 3 of the UI flow graph: a page nothing leads to. Allowed: the home
+     * page and the error pages; accepted with its reason: a #[UiEntryPoint]
+     * page; silent: a module whose templates hold a computed link.
+     *
+     * @return array<string, string>
+     */
+    private static function blog(string $homeLinks): array
+    {
+        $templates = 'src/modules/Blog/Application/View/templates/pages/';
+        $source = <<<'PHP'
+            <?php
+            namespace Campaign\Blog;
+
+            use Semitexa\Core\Attribute\AsPublicPayload;
+            use Semitexa\Core\Attribute\AsResource;
+            use Semitexa\ProjectGraph\Attribute\UiEntryPoint;
+            use Semitexa\Ssr\Application\Service\Http\Response\HtmlResponse;
+
+            #[AsPublicPayload(path: '/', methods: ['GET'], responseWith: HomeResource::class)]
+            final class HomePayload {}
+            #[AsResource(template: '@Blog/pages/home.html.twig')]
+            final class HomeResource extends HtmlResponse {}
+
+            #[AsPublicPayload(path: '/blog', methods: ['GET'], responseWith: BlogResource::class)]
+            final class BlogPayload {}
+            #[AsResource(template: '@Blog/pages/blog.html.twig')]
+            final class BlogResource extends HtmlResponse {}
+
+            #[AsPublicPayload(path: '/blog/about', methods: ['GET'], responseWith: AboutResource::class)]
+            final class AboutPayload {}
+            #[AsResource(template: '@Blog/pages/about.html.twig')]
+            final class AboutResource extends HtmlResponse {}
+
+            #[UiEntryPoint(reason: 'Linked from the newsletter email.')]
+            #[AsPublicPayload(path: '/blog/newsletter', methods: ['GET'], responseWith: NewsletterResource::class)]
+            final class NewsletterPayload {}
+            #[AsResource(template: '@Blog/pages/newsletter.html.twig')]
+            final class NewsletterResource extends HtmlResponse {}
+
+            #[AsPublicPayload(name: 'error.404', path: '/not-found', methods: ['GET'], responseWith: NotFoundResource::class)]
+            final class NotFoundPayload {}
+            #[AsResource(template: '@Blog/pages/not-found.html.twig')]
+            final class NotFoundResource extends HtmlResponse {}
+            PHP;
+
+        return [
+            $templates . 'home.html.twig' => $homeLinks . "\n",
+            $templates . 'blog.html.twig' => "<p>Posts</p>\n",
+            $templates . 'about.html.twig' => "<p>About</p>\n",
+            $templates . 'newsletter.html.twig' => "<p>Subscribed</p>\n",
+            $templates . 'not-found.html.twig' => "<p>Not found</p>\n",
+            'src/modules/Blog/Application/Blog.php' => $source,
+        ];
+    }
+
+    #[Test]
+    public function a_page_nothing_leads_to_is_one_finding_and_the_home_error_and_entry_point_pages_are_not(): void
+    {
+        $fixture = self::graphOf(self::blog('<a href="/blog">Blog</a>'));
+        $report = (new UiFlowGapReport())->collect($fixture->storage, 'Blog');
+
+        $unreachable = self::ofRule($report['findings'], UiFlowGapReport::UNREACHABLE_PAGE);
+        self::assertSame(['GET /blog/about'], array_column($unreachable, 'subject'), 'only the page no link reaches');
+        self::assertStringEndsWith('src/modules/Blog/Application/Blog.php:19', $unreachable[0]['at'], 'the payload declaration');
+        $accepted = self::ofRule($report['accepted'], UiFlowGapReport::UNREACHABLE_PAGE);
+        self::assertSame(['GET /blog/newsletter'], array_column($accepted, 'subject'));
+        self::assertSame('Linked from the newsletter email.', $accepted[0]['reason']);
+        self::assertSame(['error-page' => 1, 'home' => 1], array_intersect_key($report['summary']['pages_allowed'], ['error-page' => 0, 'home' => 0]));
+        self::assertSame(1, $report['summary']['by_rule'][UiFlowGapReport::UNREACHABLE_PAGE]);
+    }
+
+    /** Review of project-graph#50: a link in a test template is no way a visitor has to a page. */
+    #[Test]
+    public function a_link_in_a_test_template_does_not_make_a_page_reached(): void
+    {
+        $fixture = self::graphOf(self::blog('<a href="/blog">Blog</a>') + ['tests/templates/about.html.twig' => '<a href="/blog/about">About</a><a href="{{ row.href }}">Row</a>' . "\n"]);
+
+        $judged = (new UiFlowGapReport())->collect($fixture->storage, null, TestCode::of($fixture->storage));
+        self::assertSame(['GET /blog/about'], array_column(self::ofRule($judged['findings'], UiFlowGapReport::UNREACHABLE_PAGE), 'subject'));
+
+        // Not told what test code is, the report takes the link for a real one.
+        $naive = (new UiFlowGapReport())->collect($fixture->storage);
+        self::assertSame([], array_column(self::ofRule($naive['findings'], UiFlowGapReport::UNREACHABLE_PAGE), 'subject'));
+    }
+
+    /** Review of project-graph#50: nor is a redirect in a test handler. */
+    #[Test]
+    public function a_redirect_in_a_test_handler_does_not_make_a_page_reached(): void
+    {
+        $handler = <<<'PHP'
+            <?php
+            namespace Campaign\Blog\Tests;
+
+            use Campaign\Blog\BlogPayload;
+            use Campaign\Blog\BlogResource;
+            use Semitexa\Core\Attribute\AsPayloadHandler;
+
+            #[AsPayloadHandler(payload: BlogPayload::class, resource: BlogResource::class)]
+            final class AboutRedirectHandler
+            {
+                public function handle(object $resource): object
+                {
+                    return $resource->setRedirect('/blog/about');
+                }
+            }
+            PHP;
+        $fixture = self::graphOf(self::blog('<a href="/blog">Blog</a>') + ['tests/Support/AboutRedirectHandler.php' => $handler]);
+
+        $judged = (new UiFlowGapReport())->collect($fixture->storage, null, TestCode::of($fixture->storage));
+        self::assertSame(['GET /blog/about'], array_column(self::ofRule($judged['findings'], UiFlowGapReport::UNREACHABLE_PAGE), 'subject'));
+        $naive = (new UiFlowGapReport())->collect($fixture->storage);
+        self::assertSame([], array_column(self::ofRule($naive['findings'], UiFlowGapReport::UNREACHABLE_PAGE), 'subject'));
+    }
+
+    /** Review of project-graph#50: a named UI action reaches the payload its class handles, not only the class. */
+    #[Test]
+    public function a_page_whose_payload_a_named_ui_action_handles_is_reached(): void
+    {
+        $action = <<<'PHP'
+            <?php
+            namespace Campaign\Blog;
+
+            use Semitexa\Core\Attribute\AsPayloadHandler;
+            use Semitexa\PlatformUi\Attribute\AsFormSubmitAction;
+
+            #[AsFormSubmitAction(name: 'blog.about')]
+            #[AsPayloadHandler(payload: AboutPayload::class, resource: AboutResource::class)]
+            final class AboutAction {}
+            PHP;
+        $fixture = self::graphOf(self::blog('<a href="/blog">Blog</a>') + ['src/modules/Blog/Application/AboutAction.php' => $action]);
+
+        $report = (new UiFlowGapReport())->collect($fixture->storage, 'Blog');
+        self::assertSame([], array_column(self::ofRule($report['findings'], UiFlowGapReport::UNREACHABLE_PAGE), 'subject'));
+        self::assertSame(['GET /blog/newsletter'], array_column(self::ofRule($report['accepted'], UiFlowGapReport::UNREACHABLE_PAGE), 'subject'), 'the pages were judged');
+    }
+
+    /** Review of project-graph#50: pages that need no way in are not counted among the POST routes. */
+    #[Test]
+    public function the_pages_that_need_no_way_in_are_counted_apart_from_the_post_routes(): void
+    {
+        $fixture = self::graphOf(self::blog('<a href="/blog">Blog</a>'));
+        $summary = (new UiFlowGapReport())->collect($fixture->storage, 'Blog')['summary'];
+
+        self::assertSame([0, []], [$summary['post_payloads'], $summary['allowed']]);
+        self::assertSame(['error-page' => 1, 'home' => 1], $summary['pages_allowed']);
+    }
+
+    #[Test]
+    public function a_module_with_a_computed_link_is_silent_about_its_pages(): void
+    {
+        $fixture = self::graphOf(self::blog('<a href="/blog">Blog</a><a href="{{ post.href }}">A post</a>'));
+        $report = (new UiFlowGapReport())->collect($fixture->storage, 'Blog');
+
+        self::assertSame([], array_column(self::ofRule($report['findings'], UiFlowGapReport::UNREACHABLE_PAGE), 'subject'));
+        self::assertSame(1, $report['summary']['pages_allowed']['computed-links'] ?? 0, '/blog/about, which the computed link may be');
+        self::assertCount(1, self::ofRule($report['accepted'], UiFlowGapReport::UNREACHABLE_PAGE), 'an entry point is still listed with its reason');
+    }
 }
