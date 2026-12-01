@@ -56,7 +56,7 @@ final class UiFlowProjection
 
     private ?RouteMatcher $matcher = null;
 
-    /** @var list<array<string, mixed>>|null see redirectEdges() */
+    /** @var list<array{kind: string, layer: string, source: string, confidence: string, why: ?string, from: string, handler: string, method: string, href: string, to: ?string, route: ?string, at: string, line: int, module: string}>|null see redirectEdges() */
     private ?array $redirectEdges = null;
 
     /** @var array<string, list<string>>|null source => targets of renders_template */

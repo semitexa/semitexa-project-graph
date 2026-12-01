@@ -107,7 +107,8 @@ final class UiFlowGapReport
         foreach ($redirects as $group) {
             $edge = $group['edge'];
             $findings[] = [
-                'id' => FindingsReport::findingId('ui-' . self::REDIRECT_TO_MISSING_ROUTE, [$group['file'], 'GET ' . $group['path']]),
+                // Two handlers in one file may redirect to one path: the handler tells them apart (review, project-graph#48).
+                'id' => FindingsReport::findingId('ui-' . self::REDIRECT_TO_MISSING_ROUTE, [$group['file'], $edge['handler'], 'GET ' . $group['path']]),
                 'kind' => 'ui_flow',
                 'rule' => self::REDIRECT_TO_MISSING_ROUTE,
                 'at' => $group['file'] . ':' . $group['lines'][0],

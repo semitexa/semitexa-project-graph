@@ -173,6 +173,82 @@ final class UiFlowGapReportTest extends TestCase
     }
 
     /**
+     * Review of project-graph#48: a lower-case setredirect() is the same call,
+     * a first-class callable `setRedirect(...)` is no redirect and spoils
+     * nothing else in the file, each line keeps its own query even when two
+     * lines share one, and two handlers of one file redirecting to one path
+     * are two findings with two ids.
+     */
+    #[Test]
+    public function redirects_survive_lower_case_callables_repeated_queries_and_two_handlers_in_one_file(): void
+    {
+        $lower = <<<'PHP'
+            <?php
+            namespace Campaign\Shop;
+
+            #[\Semitexa\Core\Attribute\AsPayloadHandler(payload: UserPayload::class, resource: UserResource::class)]
+            final class LowerCaseHandler
+            {
+                public function handle(object $resource): object
+                {
+                    return $resource->setredirect('/lost');
+                }
+            }
+            PHP;
+        $two = <<<'PHP'
+            <?php
+            namespace Campaign\Shop;
+
+            use Semitexa\Core\Attribute\AsPayloadHandler;
+
+            #[AsPayloadHandler(payload: OrdersPayload::class, resource: OrdersResource::class)]
+            final class FirstHandler
+            {
+                public function handle(object $resource, int $n): object
+                {
+                    $later = $resource->setRedirect(...);
+                    if ($n === 1) {
+                        return $resource->setRedirect('/gone?a=1');
+                    }
+                    if ($n === 2) {
+                        return $resource->setRedirect('/gone?a=1');
+                    }
+
+                    return $resource->setRedirect('/gone?a=2');
+                }
+            }
+
+            #[AsPayloadHandler(payload: CreateOrderPayload::class, resource: OrdersResource::class)]
+            final class SecondHandler
+            {
+                public function handle(object $resource): object
+                {
+                    return $resource->setRedirect('/gone');
+                }
+            }
+            PHP;
+        $fixture = self::graphOf(UiFlowProject::pages() + [
+            'src/modules/Shop/Application/LowerCaseHandler.php' => $lower,
+            'src/modules/Shop/Application/TwoHandlers.php' => $two,
+        ]);
+
+        $redirects = (new \Semitexa\ProjectGraph\Application\Service\UiFlow\UiFlowProjection($fixture->storage))->redirectEdges();
+        self::assertSame(
+            ['/lost', '/gone?a=1', '/gone?a=1', '/gone?a=2', '/gone'],
+            array_map(static fn (array $edge): string => $edge['href'], $redirects),
+            'the lower-case call is read, the callable is skipped, and each line keeps its own href',
+        );
+
+        $missing = self::ofRule((new UiFlowGapReport())->collect($fixture->storage)['findings'], UiFlowGapReport::REDIRECT_TO_MISSING_ROUTE);
+        self::assertSame(
+            ['GET /lost', 'GET /gone', 'GET /gone'],
+            array_column($missing, 'subject'),
+        );
+        $ids = array_column($missing, 'id');
+        self::assertCount(3, array_unique($ids), 'the two handlers of one file have two ids');
+    }
+
+    /**
      * A form post is as often answered with a redirect or an acknowledgement
      * as with a page, so the answer does not make a payload an API; and a
      * payload that takes a form's own encoding is a form target even when it

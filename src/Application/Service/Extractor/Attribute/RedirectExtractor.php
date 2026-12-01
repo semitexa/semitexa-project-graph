@@ -34,7 +34,8 @@ final class RedirectExtractor implements ExtractorInterface
 {
     public function supports(ParsedFile $file): bool
     {
-        return $file->hasAttribute(AsPayloadHandler::class) && str_contains($file->code(), 'setRedirect');
+        // PHP method names are case-insensitive: setredirect() is the same call (review, project-graph#48).
+        return $file->hasAttribute(AsPayloadHandler::class) && stripos($file->code(), 'setredirect') !== false;
     }
 
     public function extract(ParsedFile $file): ExtractionResult
@@ -61,6 +62,10 @@ final class RedirectExtractor implements ExtractorInterface
                     $handler = $candidate;
                 }
             }
+            // `$resource->setRedirect(...)` only takes the method; getArgs() asserts on it (review, project-graph#48).
+            if ($call->isFirstClassCallable()) {
+                continue;
+            }
             $argument = $call->getArgs()[0] ?? null;
             if ($handler === null || !$argument instanceof AstNode\Arg) {
                 continue;
@@ -83,7 +88,8 @@ final class RedirectExtractor implements ExtractorInterface
                 sourceId: $way['source'],
                 targetId: $way['target'],
                 type:     EdgeType::RedirectsTo,
-                metadata: ['source' => 'code', 'lines' => $way['lines'], 'hrefs' => array_values(array_unique($way['hrefs']))],
+                // One href per line, duplicates kept, so each line keeps its own query (review, project-graph#48).
+                metadata: ['source' => 'code', 'lines' => $way['lines'], 'hrefs' => $way['hrefs']],
             ));
         }
 
