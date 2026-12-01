@@ -42,7 +42,7 @@ final class UiFlowGapReport
      * @return array{
      *     findings: list<array{id: string, kind: string, rule: string, at: string, module: string, detail: string, subject: string, lines?: list<int>}>,
      *     accepted: list<array{id: string, kind: string, rule: string, at: string, module: string, detail: string, subject: string, reason: string}>,
-     *     summary: array{pages: int, ways: int, by_confidence: array<string, int>, post_payloads: int, reached: int, allowed: array<string, int>, by_rule: array<string, int>, test_code_skipped: int}
+     *     summary: array{pages: int, ways: int, by_confidence: array<string, int>, post_payloads: int, reached: int, allowed: array<string, int>, pages_allowed: array<string, int>, by_rule: array<string, int>, test_code_skipped: int}
      * }
      */
     public function collect(GraphStorage $storage, ?string $module = null, ?TestCode $tests = null): array
@@ -167,11 +167,14 @@ final class UiFlowGapReport
             $findings[] = $row;
         }
 
-        $this->unreachablePages($flow, $module, $tests, $findings, $accepted, $allowed, $skipped);
+        // Apart from the POST counts: a page that needs no way in is no POST route (review, project-graph#50).
+        $pagesAllowed = [];
+        $this->unreachablePages($flow, $module, $tests, $findings, $accepted, $pagesAllowed, $skipped);
 
         usort($findings, static fn (array $a, array $b): int => [$a['rule'], $a['at'], $a['subject']] <=> [$b['rule'], $b['at'], $b['subject']]);
         usort($accepted, static fn (array $a, array $b): int => [$a['at'], $a['subject']] <=> [$b['at'], $b['subject']]);
         ksort($allowed);
+        ksort($pagesAllowed);
         $byRule = [self::FORM_TO_MISSING_ROUTE => 0, self::ORPHAN_POST => 0, self::REDIRECT_TO_MISSING_ROUTE => 0, self::UNREACHABLE_PAGE => 0];
         foreach ($findings as $finding) {
             $byRule[$finding['rule']]++;
@@ -191,6 +194,7 @@ final class UiFlowGapReport
                 'post_payloads' => $posts,
                 'reached' => $reachedCount,
                 'allowed' => $allowed,
+                'pages_allowed' => $pagesAllowed,
                 'by_rule' => $byRule,
                 'test_code_skipped' => $skipped,
             ],
@@ -211,9 +215,15 @@ final class UiFlowGapReport
      */
     private function unreachablePages(UiFlowProjection $flow, ?string $module, ?TestCode $tests, array &$findings, array &$accepted, array &$allowed, int &$skipped): void
     {
-        $reached = [];
+        // An action edge leads to the handler class; submitted() also names the payload that class handles.
+        $reached = $flow->submitted($tests);
         $computed = [];
         foreach ([...$flow->templateEdges(), ...$flow->actionEdges(), ...$flow->redirectEdges()] as $edge) {
+            // A way written in test code is no way a visitor has: it reaches no page and hides none.
+            $origin = isset($edge['template']) ? substr($edge['template'], strlen('file:')) : (string) preg_replace('/:\d+\z/', '', $edge['at']);
+            if ($tests !== null && $tests->contains($origin)) {
+                continue;
+            }
             if ($edge['to'] !== null) {
                 $reached[$edge['to']] = true;
             }

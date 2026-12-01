@@ -165,7 +165,7 @@ final class ReviewGraphFindingsCommand extends BaseCommand
     }
 
     /**
-     * @param array{findings: list<array{id: string, kind: string, rule: string, at: string, module: string, detail: string, subject: string, lines?: list<int>}>, accepted: list<array{id: string, kind: string, rule: string, at: string, module: string, detail: string, subject: string, reason: string}>, summary: array{pages: int, ways: int, by_confidence: array<string, int>, post_payloads: int, reached: int, allowed: array<string, int>, by_rule: array<string, int>, test_code_skipped: int}} $report
+     * @param array{findings: list<array{id: string, kind: string, rule: string, at: string, module: string, detail: string, subject: string, lines?: list<int>}>, accepted: list<array{id: string, kind: string, rule: string, at: string, module: string, detail: string, subject: string, reason: string}>, summary: array{pages: int, ways: int, by_confidence: array<string, int>, post_payloads: int, reached: int, allowed: array<string, int>, pages_allowed: array<string, int>, by_rule: array<string, int>, test_code_skipped: int}} $report
      * @param array<string, mixed> $coverage
      */
     private function uiFlow(OutputInterface $output, SymfonyStyle $io, string $format, array $report, array $coverage): int
@@ -186,8 +186,9 @@ final class ReviewGraphFindingsCommand extends BaseCommand
         }
 
         $confidence = $summary['by_confidence'];
+        $acceptedPages = count(array_filter($accepted, static fn (array $row): bool => $row['rule'] === UiFlowGapReport::UNREACHABLE_PAGE));
         $headline = sprintf(
-            '%d pages; %d links and forms in templates: %d exact, %d by pattern, %d unresolved. %d POST routes: %d reached by a form or UI action, %d need none (%s), %d accepted.',
+            '%d pages; %d links and forms in templates: %d exact, %d by pattern, %d unresolved. %d POST routes: %d reached by a form or UI action, %d need none (%s), %d accepted. Pages with no way in that need none: %d (%s), %d accepted.',
             $summary['pages'],
             $summary['ways'],
             $confidence['exact'] ?? 0,
@@ -196,8 +197,11 @@ final class ReviewGraphFindingsCommand extends BaseCommand
             $summary['post_payloads'],
             $summary['reached'],
             array_sum($summary['allowed']),
-            $summary['allowed'] === [] ? 'none' : implode(', ', array_map(static fn (string $why, int $count): string => $why . ' ' . $count, array_keys($summary['allowed']), $summary['allowed'])),
-            count($accepted),
+            self::reasons($summary['allowed']),
+            count($accepted) - $acceptedPages,
+            array_sum($summary['pages_allowed']),
+            self::reasons($summary['pages_allowed']),
+            $acceptedPages,
         );
         if ($format === 'markdown') {
             $lines = ['### UI flow findings', '', $headline, ''];
@@ -244,6 +248,17 @@ final class ReviewGraphFindingsCommand extends BaseCommand
         $io->text(CoverageReport::describe($coverage, $this->getProjectRoot()));
 
         return self::SUCCESS;
+    }
+
+    /** @param array<string, int> $counts */
+    private static function reasons(array $counts): string
+    {
+        $parts = [];
+        foreach ($counts as $why => $count) {
+            $parts[] = $why . ' ' . $count;
+        }
+
+        return $parts === [] ? 'none' : implode(', ', $parts);
     }
 
     /**
