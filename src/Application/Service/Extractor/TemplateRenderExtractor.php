@@ -100,7 +100,13 @@ final class TemplateRenderExtractor implements ExtractorInterface
         /** @var array<string, array{kinds: list<string>, lines: list<int>, names: list<string>}> $edges */
         $edges = [];
         $unresolved = [];
+        /** @var array<string, list<int>> $actions uiaction id => lines that submit to it */
+        $actions = [];
         foreach ($references as $reference) {
+            if ($reference['kind'] === 'submit-action' && $reference['name'] !== null) {
+                $actions[NodeId::forUiAction('form-submit:' . $reference['name'])][] = $reference['line'];
+                continue;
+            }
             if ($reference['name'] === null) {
                 $unresolved[] = ['line' => $reference['line'], 'kind' => $reference['kind'], 'name' => $reference['expression'], 'reason' => 'computed'];
                 continue;
@@ -120,6 +126,15 @@ final class TemplateRenderExtractor implements ExtractorInterface
                 targetId: $target,
                 type:     EdgeType::RendersTemplate,
                 metadata: ['source' => 'template', 'kinds' => $edge['kinds'], 'lines' => $edge['lines'], 'names' => array_values(array_unique($edge['names']))],
+            ));
+        }
+        // A component's form posts to the #[AsFormSubmitAction] its props name.
+        foreach ($actions as $target => $lines) {
+            $result->addEdge(new Edge(
+                sourceId: $fileNode->getId(),
+                targetId: $target,
+                type:     EdgeType::SubmitsTo,
+                metadata: ['source' => 'template', 'lines' => $lines, 'via' => 'submitAction'],
             ));
         }
 
@@ -285,6 +300,12 @@ final class TemplateRenderExtractor implements ExtractorInterface
                 'name' => $literal ? self::text($argument) : null,
                 'expression' => $literal ? '' : self::written($tokens, $at, [Token::BLOCK_END_TYPE, Token::VAR_END_TYPE]),
             ];
+            if ($value === 'component') {
+                $action = self::submitAction($tokens, $i + 2);
+                if ($action !== null) {
+                    $references[] = ['kind' => 'submit-action', 'line' => $token->getLine(), 'name' => $action, 'expression' => ''];
+                }
+            }
         }
 
         return $references;
@@ -361,6 +382,77 @@ final class TemplateRenderExtractor implements ExtractorInterface
         }
 
         return $positional;
+    }
+
+    /**
+     * The form action a component call names in its props, `submitAction: 'name'`
+     * (ui-flow PR 3): a literal string only. A name the template computes is
+     * not guessed. Null when the props name none.
+     *
+     * @param list<Token> $tokens
+     */
+    private static function submitAction(array $tokens, int $from): ?string
+    {
+        $at = self::argument($tokens, $from, 1, 'props');
+        if ($at === null || self::text($tokens[$at]) !== '{' || $tokens[$at]->test(Token::STRING_TYPE)) {
+            return null;
+        }
+        $depth = 0;
+        // Only a key of the props hash itself names the action: one right after
+        // "{" or a top-level ",". A submitAction in a value, a ternary say, is
+        // not a key (review, project-graph#49).
+        $expectKey = false;
+        $found = null;
+        for ($i = $at; isset($tokens[$i]); $i++) {
+            $token = $tokens[$i];
+            if ($token->test(Token::BLOCK_END_TYPE) || $token->test(Token::VAR_END_TYPE)) {
+                return null;
+            }
+            $value = $token->test(Token::STRING_TYPE) ? null : self::text($token);
+            if ($depth === 1 && $expectKey) {
+                $expectKey = false;
+                $colon = $tokens[$i + 1] ?? null;
+                $name = $tokens[$i + 2] ?? null;
+                $after = $tokens[$i + 3] ?? null;
+                if (self::text($token) === 'submitAction' && ($token->test(Token::NAME_TYPE) || $token->test(Token::STRING_TYPE))
+                    && $colon !== null && !$colon->test(Token::STRING_TYPE) && self::text($colon) === ':') {
+                    // A literal value, or a computed one that the hash names all the same.
+                    $found = $name !== null && $name->test(Token::STRING_TYPE)
+                        && $after !== null && !$after->test(Token::STRING_TYPE) && in_array(self::text($after), [',', '}'], true)
+                        ? self::text($name) : false;
+                }
+            }
+            if ($value === null) {
+                continue;
+            }
+            if (in_array($value, ['(', '[', '{'], true)) {
+                $depth++;
+                $expectKey = $depth === 1;
+                continue;
+            }
+            if (in_array($value, [')', ']', '}'], true)) {
+                $depth--;
+                if ($depth === 0) {
+                    // The props must be the hash and nothing more: a filter after it
+                    // (|merge({submitAction: action})) may replace the name (review, project-graph#49).
+                    $next = $tokens[$i + 1] ?? null;
+                    $plain = $next !== null && !$next->test(Token::STRING_TYPE) && in_array(self::text($next), [',', ')'], true);
+
+                    return $plain && is_string($found) ? $found : null;
+                }
+                continue;
+            }
+            if ($depth === 1 && $value === ',') {
+                $expectKey = true;
+            }
+            // A spread of another hash at the top level may replace the key, and
+            // which value wins is not stated here: nothing is read (review, project-graph#49).
+            if ($depth === 1 && $value === '...') {
+                return null;
+            }
+        }
+
+        return null;
     }
 
     private static function text(Token $token): string
