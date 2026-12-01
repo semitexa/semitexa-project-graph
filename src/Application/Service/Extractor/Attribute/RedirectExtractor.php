@@ -66,7 +66,7 @@ final class RedirectExtractor implements ExtractorInterface
             if ($call->isFirstClassCallable()) {
                 continue;
             }
-            $argument = $call->getArgs()[0] ?? null;
+            $argument = self::urlArgument($call->getArgs());
             if ($handler === null || !$argument instanceof AstNode\Arg) {
                 continue;
             }
@@ -94,6 +94,32 @@ final class RedirectExtractor implements ExtractorInterface
         }
 
         return $result;
+    }
+
+    /**
+     * The argument that carries the target: the one named `url`, else the
+     * first positional one. `setRedirect(statusCode: 302, url: '/x')` puts
+     * the status first (review, project-graph#48).
+     *
+     * @param array<AstNode\Arg|AstNode\VariadicPlaceholder> $arguments
+     */
+    private static function urlArgument(array $arguments): ?AstNode\Arg
+    {
+        $positional = null;
+        foreach ($arguments as $argument) {
+            if (!$argument instanceof AstNode\Arg) {
+                continue;
+            }
+            if ($argument->name !== null) {
+                if ($argument->name->toString() === 'url') {
+                    return $argument;
+                }
+                continue;
+            }
+            $positional ??= $argument;
+        }
+
+        return $positional;
     }
 
     /**

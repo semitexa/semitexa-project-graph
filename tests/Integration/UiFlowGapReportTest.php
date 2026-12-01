@@ -191,6 +191,10 @@ final class UiFlowGapReportTest extends TestCase
             {
                 public function handle(object $resource): object
                 {
+                    if ($resource === null) {
+                        return $resource->setRedirect(statusCode: 301, url: '/moved');
+                    }
+
                     return $resource->setredirect('/lost');
                 }
             }
@@ -234,18 +238,18 @@ final class UiFlowGapReportTest extends TestCase
 
         $redirects = (new \Semitexa\ProjectGraph\Application\Service\UiFlow\UiFlowProjection($fixture->storage))->redirectEdges();
         self::assertSame(
-            ['/lost', '/gone?a=1', '/gone?a=1', '/gone?a=2', '/gone'],
+            ['/moved', '/lost', '/gone?a=1', '/gone?a=1', '/gone?a=2', '/gone'],
             array_map(static fn (array $edge): string => $edge['href'], $redirects),
-            'the lower-case call is read, the callable is skipped, and each line keeps its own href',
+            'the named url argument and the lower-case call are read, the callable is skipped, and each line keeps its own href',
         );
 
         $missing = self::ofRule((new UiFlowGapReport())->collect($fixture->storage)['findings'], UiFlowGapReport::REDIRECT_TO_MISSING_ROUTE);
         self::assertSame(
-            ['GET /lost', 'GET /gone', 'GET /gone'],
+            ['GET /moved', 'GET /lost', 'GET /gone', 'GET /gone'],
             array_column($missing, 'subject'),
         );
         $ids = array_column($missing, 'id');
-        self::assertCount(3, array_unique($ids), 'the two handlers of one file have two ids');
+        self::assertCount(4, array_unique($ids), 'the two handlers of one file have two ids');
     }
 
     /**
