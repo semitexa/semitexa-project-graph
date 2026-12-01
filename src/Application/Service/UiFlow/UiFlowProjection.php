@@ -280,7 +280,9 @@ final class UiFlowProjection
                 ];
             }
         }
-        usort($edges, static fn (array $a, array $b): int => [$a['at'], $a['href']] <=> [$b['at'], $b['href']]);
+        // By file, then line as a number: by the `at` string, file:10 came before file:9.
+        usort($edges, static fn (array $a, array $b): int
+            => [(string) preg_replace('/:\d+\z/', '', $a['at']), $a['line'], $a['href']] <=> [(string) preg_replace('/:\d+\z/', '', $b['at']), $b['line'], $b['href']]);
 
         return $this->redirectEdges = $edges;
     }

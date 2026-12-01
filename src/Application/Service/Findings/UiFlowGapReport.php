@@ -105,6 +105,8 @@ final class UiFlowGapReport
             $redirects[$edge['handler'] . "\0" . $path]['lines'][] = $edge['line'];
         }
         foreach ($redirects as $group) {
+            // Lines as numbers: by `at`, file:10 came before file:9 (review, project-graph#48).
+            sort($group['lines']);
             $edge = $group['edge'];
             $findings[] = [
                 // Two handlers in one file may redirect to one path: the handler tells them apart (review, project-graph#48).

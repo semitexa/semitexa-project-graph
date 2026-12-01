@@ -252,6 +252,31 @@ final class UiFlowGapReportTest extends TestCase
         self::assertCount(4, array_unique($ids), 'the two handlers of one file have two ids');
     }
 
+    /** Review of project-graph#48: lines 9 and 10 of one handler, the finding points at 9. */
+    #[Test]
+    public function a_redirect_finding_points_at_its_first_line_by_number(): void
+    {
+        $handler = <<<'PHP'
+            <?php
+            namespace Campaign\Shop;
+
+            #[\Semitexa\Core\Attribute\AsPayloadHandler(payload: UserPayload::class, resource: UserResource::class)]
+            final class NineAndTenHandler
+            {
+                public function handle(object $resource, bool $a): object
+                {
+                    if ($a) { return $resource->setRedirect('/gone'); }
+                    return $resource->setRedirect('/gone');
+                }
+            }
+            PHP;
+        $fixture = self::graphOf(UiFlowProject::pages() + ['src/modules/Shop/Application/NineAndTenHandler.php' => $handler]);
+
+        $missing = self::ofRule((new UiFlowGapReport())->collect($fixture->storage)['findings'], UiFlowGapReport::REDIRECT_TO_MISSING_ROUTE);
+        self::assertCount(1, $missing);
+        self::assertSame(['src/modules/Shop/Application/NineAndTenHandler.php:9', [9, 10]], [$missing[0]['at'], $missing[0]['lines'] ?? null]);
+    }
+
     /**
      * A form post is as often answered with a redirect or an acknowledgement
      * as with a page, so the answer does not make a payload an API; and a
