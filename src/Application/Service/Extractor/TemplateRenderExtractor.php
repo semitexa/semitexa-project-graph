@@ -398,27 +398,52 @@ final class TemplateRenderExtractor implements ExtractorInterface
             return null;
         }
         $depth = 0;
+        // Only a key of the props hash itself names the action: one right after
+        // "{" or a top-level ",". A submitAction in a value, a ternary say, is
+        // not a key (review, project-graph#49).
+        $expectKey = false;
+        $found = null;
         for ($i = $at; isset($tokens[$i]); $i++) {
             $token = $tokens[$i];
             if ($token->test(Token::BLOCK_END_TYPE) || $token->test(Token::VAR_END_TYPE)) {
                 return null;
             }
-            $value = self::text($token);
-            if (!$token->test(Token::STRING_TYPE)) {
-                $depth += in_array($value, ['(', '[', '{'], true) ? 1 : (in_array($value, [')', ']', '}'], true) ? -1 : 0);
-                if ($depth === 0) {
-                    return null;
+            $value = $token->test(Token::STRING_TYPE) ? null : self::text($token);
+            if ($depth === 1 && $expectKey) {
+                $expectKey = false;
+                $colon = $tokens[$i + 1] ?? null;
+                $name = $tokens[$i + 2] ?? null;
+                $after = $tokens[$i + 3] ?? null;
+                if (self::text($token) === 'submitAction' && ($token->test(Token::NAME_TYPE) || $token->test(Token::STRING_TYPE))
+                    && $colon !== null && !$colon->test(Token::STRING_TYPE) && self::text($colon) === ':') {
+                    // A literal value, or a computed one that the hash names all the same.
+                    $found = $name !== null && $name->test(Token::STRING_TYPE)
+                        && $after !== null && !$after->test(Token::STRING_TYPE) && in_array(self::text($after), [',', '}'], true)
+                        ? self::text($name) : false;
                 }
             }
-            // A key of the props hash itself, bare or quoted, followed by ":".
-            $colon = $tokens[$i + 1] ?? null;
-            $name = $tokens[$i + 2] ?? null;
-            $after = $tokens[$i + 3] ?? null;
-            if ($depth === 1 && $value === 'submitAction' && ($token->test(Token::NAME_TYPE) || $token->test(Token::STRING_TYPE))
-                && $colon !== null && !$colon->test(Token::STRING_TYPE) && self::text($colon) === ':'
-                && $name !== null && $name->test(Token::STRING_TYPE)
-                && $after !== null && !$after->test(Token::STRING_TYPE) && in_array(self::text($after), [',', '}'], true)) {
-                return self::text($name);
+            if ($value === null) {
+                continue;
+            }
+            if (in_array($value, ['(', '[', '{'], true)) {
+                $depth++;
+                $expectKey = $depth === 1;
+                continue;
+            }
+            if (in_array($value, [')', ']', '}'], true)) {
+                $depth--;
+                if ($depth === 0) {
+                    // The props must be the hash and nothing more: a filter after it
+                    // (|merge({submitAction: action})) may replace the name (review, project-graph#49).
+                    $next = $tokens[$i + 1] ?? null;
+                    $plain = $next !== null && !$next->test(Token::STRING_TYPE) && in_array(self::text($next), [',', ')'], true);
+
+                    return $plain && is_string($found) ? $found : null;
+                }
+                continue;
+            }
+            if ($depth === 1 && $value === ',') {
+                $expectKey = true;
             }
         }
 
