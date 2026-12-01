@@ -77,10 +77,15 @@ enum EdgeType: string
     /**
      * A resource or component class renders its template; a template renders
      * the ones it extends, includes or embeds, and the components it calls
-     * (target `component:<name>`). The 61st case: InboundIndex packs the
-     * type into 6 bits, so 3 more fit.
+     * (target `component:<name>`).
      */
     case RendersTemplate    = 'renders_template';
+    /**
+     * A handler answers with a redirect to a literal path: `setRedirect('/x')`,
+     * or a literal path followed by a computed query (target `route:GET:/x`).
+     * The 62nd case: InboundIndex packs the type into 6 bits, so 2 more fit.
+     */
+    case RedirectsTo        = 'redirects_to';
 
     /**
      * Deliberately a match with no default arm: a new case that is not
@@ -98,7 +103,7 @@ enum EdgeType: string
             self::MapsToTable, self::HasRelation, self::ExposesApi, self::ScheduledAs, self::ExtendsModule,
             self::PublishesTo, self::ConsumesFrom, self::StreamsTo, self::HasSchema, self::IsAggregateOf,
             self::ReplaysVia, self::RoutesCommandTo, self::DeadLettersTo, self::RetriesVia,
-            self::NavigatesTo, self::SubmitsTo, self::ImplementedBy, self::RendersTemplate
+            self::NavigatesTo, self::SubmitsTo, self::ImplementedBy, self::RendersTemplate, self::RedirectsTo
                 => EdgeClass::Wiring,
 
             self::Extends, self::Implements, self::Uses, self::ComposedOf, self::Imports,

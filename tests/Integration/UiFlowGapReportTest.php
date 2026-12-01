@@ -110,6 +110,69 @@ final class UiFlowGapReportTest extends TestCase
     }
 
     /**
+     * A handler's redirect is a way too (ui-flow PR 3): a literal path no GET
+     * route answers is one finding per handler and path, every line kept; a
+     * path that matches, exactly or by pattern, is not; and a target the code
+     * computes or sends off the application is not judged at all.
+     */
+    #[Test]
+    public function a_redirect_to_a_literal_path_no_route_answers_is_one_finding_per_handler_and_path(): void
+    {
+        $handler = <<<'PHP'
+            <?php
+            namespace Campaign\Shop;
+
+            use Semitexa\Core\Attribute\AsPayloadHandler;
+
+            #[AsPayloadHandler(payload: CreateOrderPayload::class, resource: OrdersResource::class)]
+            final class CreateOrderHandler
+            {
+                public function handle(object $payload, object $resource, string $returnTo, int $id): object
+                {
+                    if ($id === 0) {
+                        return $resource->setRedirect('/gone?reason=' . rawurlencode('none'));
+                    }
+                    if ($id === 1) {
+                        return $resource->setRedirect('/gone#top');
+                    }
+                    if ($id === 2) {
+                        return $resource->setRedirect('/orders?created=1');
+                    }
+                    if ($id === 3) {
+                        return $resource->setRedirect('/users/7');
+                    }
+                    if ($id === 4) {
+                        return $resource->setRedirect('/users/' . $id);
+                    }
+                    if ($id === 5) {
+                        return $resource->setRedirect('https://example.com/elsewhere');
+                    }
+
+                    return $resource->setRedirect($returnTo);
+                }
+            }
+            PHP;
+        $fixture = self::graphOf(UiFlowProject::pages() + ['src/modules/Shop/Application/CreateOrderHandler.php' => $handler]);
+
+        $redirects = (new \Semitexa\ProjectGraph\Application\Service\UiFlow\UiFlowProjection($fixture->storage))->redirectEdges();
+        self::assertSame(
+            [['/gone?reason=', 12, null], ['/gone#top', 15, null], ['/orders?created=1', 18, 'GET /orders'], ['/users/7', 21, 'GET /users/{id}']],
+            array_map(static fn (array $edge): array => [$edge['href'], $edge['line'], $edge['route']], $redirects),
+            'the computed /users/ . $id, the other host and $returnTo are not drawn',
+        );
+
+        $report = (new UiFlowGapReport())->collect($fixture->storage);
+        $missing = self::ofRule($report['findings'], UiFlowGapReport::REDIRECT_TO_MISSING_ROUTE);
+        self::assertCount(1, $missing);
+        self::assertSame(
+            ['ui_flow', 'src/modules/Shop/Application/CreateOrderHandler.php:12', 'Shop', 'GET /gone', [12, 15]],
+            [$missing[0]['kind'], $missing[0]['at'], $missing[0]['module'], $missing[0]['subject'], $missing[0]['lines'] ?? null],
+        );
+        self::assertStringContainsString('CreateOrderHandler redirects to /gone, and no route answers GET /gone', $missing[0]['detail']);
+        self::assertSame(1, $report['summary']['by_rule'][UiFlowGapReport::REDIRECT_TO_MISSING_ROUTE]);
+    }
+
+    /**
      * A form post is as often answered with a redirect or an acknowledgement
      * as with a page, so the answer does not make a payload an API; and a
      * payload that takes a form's own encoding is a form target even when it
