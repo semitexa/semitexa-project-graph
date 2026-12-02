@@ -129,36 +129,25 @@ final class CommandCapabilityEnricher
     {
         $required = [];
         $optional = [];
-
-        $executeMethod = $ref->getMethod('configure');
-        if ($executeMethod === null) {
+        $definition = $this->definitionOf($ref);
+        if ($definition === null) {
             return ['required' => $required, 'optional' => $optional];
         }
 
-        try {
-            $cmdInstance = $ref->newInstanceWithoutConstructor();
-            $fakeInput = new \Symfony\Component\Console\Input\ArrayInput([]);
-            $fakeOutput = new \Symfony\Component\Console\Output\NullOutput();
-            $cmdInstance->setDefinition(new \Symfony\Component\Console\Input\InputDefinition());
-            $cmdInstance->configure();
-
-            $definition = $cmdInstance->getDefinition();
-            foreach ($definition->getArguments() as $arg) {
-                $entry = ['type' => 'string', 'description' => $arg->getDescription()];
-                if ($arg->isRequired()) {
-                    $required[$arg->getName()] = $entry;
-                } else {
-                    $optional[$arg->getName()] = $entry;
-                }
+        foreach ($definition->getArguments() as $arg) {
+            $entry = ['type' => 'string', 'description' => $arg->getDescription()];
+            if ($arg->isRequired()) {
+                $required[$arg->getName()] = $entry;
+            } else {
+                $optional[$arg->getName()] = $entry;
             }
-            foreach ($definition->getOptions() as $opt) {
-                $entry = ['type' => 'boolean', 'description' => $opt->getDescription()];
-                if ($opt->acceptValue()) {
-                    $entry['type'] = 'string';
-                }
-                $optional[$opt->getName()] = $entry;
+        }
+        foreach ($definition->getOptions() as $opt) {
+            $entry = ['type' => 'boolean', 'description' => $opt->getDescription()];
+            if ($opt->acceptValue()) {
+                $entry['type'] = 'string';
             }
-        } catch (\Throwable) {
+            $optional[$opt->getName()] = $entry;
         }
 
         return ['required' => $required, 'optional' => $optional];
@@ -167,20 +156,40 @@ final class CommandCapabilityEnricher
     private function discoverFlags(\ReflectionClass $ref): array
     {
         $flags = [];
-        try {
-            $cmdInstance = $ref->newInstanceWithoutConstructor();
-            $cmdInstance->setDefinition(new \Symfony\Component\Console\Input\InputDefinition());
-            if (method_exists($cmdInstance, 'configure')) {
-                $cmdInstance->configure();
+        foreach ($this->definitionOf($ref)?->getOptions() ?? [] as $opt) {
+            if (!$opt->acceptValue() || $opt->getDefault() === false) {
+                $flags[] = '--' . $opt->getName();
             }
-            $definition = $cmdInstance->getDefinition();
-            foreach ($definition->getOptions() as $opt) {
-                if (!$opt->acceptValue() || $opt->getDefault() === false) {
-                    $flags[] = '--' . $opt->getName();
-                }
-            }
-        } catch (\Throwable) {
         }
+
         return $flags;
+    }
+
+    /**
+     * The command's arguments and options, as its configure() declares them,
+     * without running its constructor (a command may need injected services).
+     *
+     * configure() is protected on a Symfony command, so it is invoked through
+     * reflection: calling it directly threw, the error was swallowed, and every
+     * command read as taking no input. A class that is not a Symfony command
+     * (an #[AsCommand] test fixture, say) has no definition; null, not a crash.
+     *
+     * @param \ReflectionClass<object> $ref
+     */
+    private function definitionOf(\ReflectionClass $ref): ?\Symfony\Component\Console\Input\InputDefinition
+    {
+        if (!$ref->isSubclassOf(\Symfony\Component\Console\Command\Command::class) || $ref->isAbstract()) {
+            return null;
+        }
+        try {
+            /** @var \Symfony\Component\Console\Command\Command $command */
+            $command = $ref->newInstanceWithoutConstructor();
+            $command->setDefinition(new \Symfony\Component\Console\Input\InputDefinition());
+            $ref->getMethod('configure')->invoke($command);
+
+            return $command->getDefinition();
+        } catch (\Throwable) {
+            return null; // a configure() that needs its constructor's state
+        }
     }
 }
