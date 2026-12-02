@@ -29,10 +29,10 @@ final class CommandCapabilityEnricherReadsInputsTest extends TestCase
 
         self::assertSame(['before'], array_keys($capability->requiredInputs));
         self::assertSame('Archive orders placed before this date', $capability->requiredInputs['before']['description']);
-        self::assertSame(['reason', 'dry-run', 'limit'], array_keys(array_intersect_key($capability->optionalInputs, array_flip(['reason', 'dry-run', 'limit']))));
+        self::assertSame(['reason', 'dry-run', 'limit'], array_keys($capability->optionalInputs));
         self::assertSame('boolean', $capability->optionalInputs['dry-run']['type']);
         self::assertSame('string', $capability->optionalInputs['limit']['type']);
-        self::assertContains('--dry-run', $capability->supports);
+        self::assertSame(['--dry-run'], $capability->supports, '--limit takes a value: it is no flag');
     }
 
     #[Test]
