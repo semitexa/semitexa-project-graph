@@ -24,6 +24,11 @@ final class EmptyGraphJsonTest extends TestCase
 {
     private string $dir;
 
+    private const ENV = ['DB_PROJECT_GRAPH_DRIVER', 'DB_PROJECT_GRAPH_SQLITE_PATH'];
+
+    /** @var array<string, string|false> what the process had before, restored after (review, project-graph#52) */
+    private array $saved = [];
+
     protected function setUp(): void
     {
         // A graph store of its own, empty as before the first generate, in the
@@ -31,14 +36,18 @@ final class EmptyGraphJsonTest extends TestCase
         // sync makes its tables. A root without vendor/ has no models to make.
         $this->dir = sys_get_temp_dir() . '/semitexa-empty-graph-' . bin2hex(random_bytes(4));
         mkdir($this->dir, 0755, true);
+        foreach (self::ENV as $key) {
+            $this->saved[$key] = getenv($key);
+        }
         putenv('DB_PROJECT_GRAPH_DRIVER=sqlite');
         putenv('DB_PROJECT_GRAPH_SQLITE_PATH=' . $this->dir . '/project-graph.sqlite');
     }
 
     protected function tearDown(): void
     {
-        putenv('DB_PROJECT_GRAPH_DRIVER');
-        putenv('DB_PROJECT_GRAPH_SQLITE_PATH');
+        foreach ($this->saved as $key => $value) {
+            putenv($value === false ? $key : $key . '=' . $value);
+        }
         exec('rm -rf ' . escapeshellarg($this->dir));
     }
 
