@@ -104,6 +104,10 @@ final class ReviewGraphImpactCommand extends BaseCommand
         );
         $totalNodes = (int)($storage->getMeta('total_nodes') ?: 0);
         if ($totalNodes === 0) {
+            // A machine format gets the {"error"} its other refusals print, not a warning block (tk-review-graph-json-on-empty-graph).
+            if ($json || $ndjson) {
+                return $this->refuse($output, $io, 'Graph is empty. Run ai:review-graph:generate first.', true);
+            }
             $io->warning('Graph is empty. Run ai:review-graph:generate first.');
             return self::FAILURE;
         }
