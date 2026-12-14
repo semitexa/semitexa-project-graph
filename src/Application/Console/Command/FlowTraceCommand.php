@@ -114,8 +114,9 @@ final class FlowTraceCommand extends BaseCommand
             $node = $step['node'] ?? 'unknown';
             $shortName = $this->shortName($node);
 
-            $isAsync = $flow->syncBoundary !== null && $i >= $flow->syncBoundary;
-            $marker = ($isAsync ? ' [ASYNC]' : '') . (($step['certain'] ?? true) === false ? ' [MAY]' : '');
+            $execution = $flow->executionOf($i);
+            $mayNotAct = is_array($step) && ($step['certain'] ?? true) === false;
+            $marker = ($execution !== null ? ' [' . strtoupper($execution) . ']' : '') . ($mayNotAct ? ' [MAY]' : '');
 
             $via = isset($step['event']) ? ' ← ' . $this->shortName((string) $step['event']) : '';
             $output->writeln("  {$num}. {$shortName} ({$role}){$via}{$marker}");

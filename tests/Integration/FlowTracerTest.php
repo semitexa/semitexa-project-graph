@@ -235,6 +235,8 @@ final class FlowTracerTest extends TestCase
         // `prices` behind one a module binds over the Core default.
         self::assertSame(['orders', 'prices', 'receipts'], $flow->storageTouches);
         self::assertSame(2, $flow->syncBoundary, 'the async listener is where the request stops waiting');
+        // tk-graph-flow-trace-listener-mode-always-async: every step after the boundary printed [ASYNC].
+        self::assertSame([null, 'sync', 'async', 'sync'], array_map($flow->executionOf(...), array_keys($flow->steps)), 'each step its own mode');
     }
 
     #[Test]

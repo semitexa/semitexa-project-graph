@@ -30,6 +30,23 @@ final readonly class ExecutionFlow
         public array   $infrastructure = [],
     ) {}
 
+    /**
+     * How a handler or listener step runs: sync, async or queued, as its
+     * attribute declares. Null for a step that is neither. The sync boundary
+     * is only where the request first stops waiting: a sync listener after
+     * an async one is still sync.
+     */
+    public function executionOf(int $i): ?string
+    {
+        $step = $this->steps[$i] ?? null;
+        if (!is_array($step) || !in_array($step['role'] ?? null, ['handler', 'listener'], true)) {
+            return null;
+        }
+        $execution = $step['execution'] ?? null;
+
+        return is_string($execution) && $execution !== '' ? $execution : 'sync';
+    }
+
     /** True only when nothing on the way was out of the graph's sight. */
     public function isComplete(): bool
     {
@@ -47,7 +64,7 @@ final readonly class ExecutionFlow
             $role = $step['role'] ?? '';
             $short = $this->shortName($node);
 
-            if ($this->syncBoundary !== null && $i === $this->syncBoundary) {
+            if (($this->executionOf($i) ?? 'sync') !== 'sync') {
                 $md .= "    {$short}[\"{$short}\\n({$role})\"]:::async\n";
             } else {
                 $md .= "    {$short}[\"{$short}\\n({$role})\"]\n";
