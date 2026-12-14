@@ -7,6 +7,7 @@ namespace Semitexa\ProjectGraph\Application\Service\Extractor\Attribute;
 use Semitexa\Scheduler\Attribute\AsScheduledJob;
 use Semitexa\ProjectGraph\Application\Service\Extractor\ExtractionResult;
 use Semitexa\ProjectGraph\Application\Service\Extractor\ExtractorInterface;
+use Semitexa\ProjectGraph\Application\Service\Extractor\SafeAttributeResolver;
 use Semitexa\ProjectGraph\Domain\Model\Edge;
 use Semitexa\ProjectGraph\Application\Service\Graph\EdgeType;
 use Semitexa\ProjectGraph\Domain\Model\Node;
@@ -16,6 +17,8 @@ use Semitexa\ProjectGraph\Application\Service\Parser\ParsedFile;
 
 final class SchedulerExtractor implements ExtractorInterface
 {
+    use SafeAttributeResolver;
+
     public function supports(ParsedFile $file): bool
     {
         return $file->hasAttribute(AsScheduledJob::class);
@@ -27,7 +30,13 @@ final class SchedulerExtractor implements ExtractorInterface
 
         foreach ($file->getClassesWithAttribute(AsScheduledJob::class) as $classInfo) {
             $attr = $classInfo->getAttribute(AsScheduledJob::class);
-            $instance = $attr?->newInstance();
+            // As written, from the arguments: the attribute's property is
+            // cronExpression, and reading ->cron off an instance found nothing,
+            // so no job was ever linked to its schedule. The arguments need no
+            // installed semitexa/scheduler either.
+            $args = $attr !== null ? $this->getAttributeArguments($attr) : [];
+            $cron = $args['cronExpression'] ?? $args[1] ?? '';
+            $cron = is_string($cron) ? $cron : '';
 
             $result->addNode(new Node(
                 id:       NodeId::forClass($classInfo->fqcn),
@@ -38,11 +47,10 @@ final class SchedulerExtractor implements ExtractorInterface
                 endLine:  $classInfo->endLine,
                 module:   $file->module,
                 metadata: [
-                    'cron' => $instance?->cron ?? '',
+                    'cron' => $cron,
                 ],
             ));
 
-            $cron = $instance?->cron ?? '';
             if ($cron !== '') {
                 $result->addEdge(new Edge(
                     sourceId: NodeId::forClass($classInfo->fqcn),
