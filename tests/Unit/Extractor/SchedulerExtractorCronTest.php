@@ -49,4 +49,25 @@ final class SchedulerExtractorCronTest extends TestCase
 
         self::assertSame(['Named' => 'cron:0 3 * * *', 'Positional' => 'cron:0 * * * *'], $edges);
     }
+
+    /** CodeRabbit on #53: a cron the scanner cannot read is a recorded failure, not a job with no schedule. */
+    #[Test]
+    public function an_unreadable_cron_is_a_recorded_failure_not_an_empty_one(): void
+    {
+        $root = sys_get_temp_dir() . '/pg-scheduler-' . bin2hex(random_bytes(4));
+        mkdir($root, 0777, true);
+        $path = $root . '/BootJob.php';
+        file_put_contents($path, "<?php\nnamespace PgSchedulerFixture;\nuse Semitexa\\Scheduler\\Attribute\\AsScheduledJob;\n#[AsScheduledJob(key: 'r', cronExpression: PG_ONLY_BOOTSTRAP_DEFINES_THIS)]\nfinal class BootJob {}\n");
+        try {
+            $result = (new \Semitexa\ProjectGraph\Application\Service\Extractor\ExtractorPipeline([new SchedulerExtractor()]))
+                ->process((new PhpParserAdapter())->parse($path, 'Fixture'));
+        } finally {
+            unlink($path);
+            rmdir($root);
+        }
+
+        self::assertCount(1, $result->failures);
+        self::assertStringStartsWith('SchedulerExtractor: ', $result->failures[0]);
+        self::assertCount(1, $result->gaps);
+    }
 }
