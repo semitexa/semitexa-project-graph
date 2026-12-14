@@ -134,11 +134,16 @@ final class FlowTracer
                 if ($node === null) {
                     continue;
                 }
-                $async = $role === 'handler' && ($edge->getMetadata()['execution'] ?? 'sync') !== 'sync';
-                if ($async && $syncBoundary === null) {
+                $execution = $edge->getMetadata()['execution'] ?? 'sync';
+                $execution = is_string($execution) && $execution !== '' ? $execution : 'sync';
+                if ($role === 'handler' && $execution !== 'sync' && $syncBoundary === null) {
                     $syncBoundary = count($steps);
                 }
-                $steps[] = ['order' => count($steps) + 1, 'node' => $node->getFqcn() ?: $node->getId(), 'role' => $role === 'entry' ? 'payload' : 'handler'];
+                $step = ['order' => count($steps) + 1, 'node' => $node->getFqcn() ?: $node->getId(), 'role' => $role === 'entry' ? 'payload' : 'handler'];
+                if ($role === 'handler') {
+                    $step['execution'] = $execution;
+                }
+                $steps[] = $step;
                 if ($role === 'handler') {
                     $handlers[$node->getId()] = $node->getModule();
                 }
