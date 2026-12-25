@@ -102,7 +102,7 @@ final class ConfigReferenceExtractor
     private static function wiringOnly(string $contents): string
     {
         $lines = [];
-        foreach (preg_split('/\R/', $contents) ?: [] as $line) {
+        foreach (preg_split('/\r\n|\n|\r/', $contents) ?: [] as $line) {
             $line = self::withoutComment($line);
             $line = (string) preg_replace('/^(\s*(?:-\s+)?(?:' . self::MESSAGE_KEYS . ')\s*:).*$/', '$1', $line);
             $lines[] = (string) preg_replace('/\'[#~][^\']*\'|"[#~](?:[^"\\\\]|\\\\.)*"/', "''", $line);
