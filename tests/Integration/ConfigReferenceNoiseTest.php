@@ -83,4 +83,24 @@ final class ConfigReferenceNoiseTest extends TestCase
             self::targetsFrom($fixture, NodeId::forFile($fixture->path('docker-compose.yml')), EdgeType::References),
         );
     }
+
+    /** Without /u, \R ends a line inside «х»: the rest of a comment was read as wiring. */
+    #[Test]
+    public function a_comment_in_another_alphabet_stays_a_comment(): void
+    {
+        $fixture = self::graphOf([
+            'docker-compose.yml' => <<<'YAML'
+                services:
+                  app:
+                    # Слухач у чергах Campaign\Yaml\Commented
+                    environment:
+                      HANDLER: Campaign\Yaml\Wired
+                YAML,
+        ]);
+
+        self::assertSame(
+            ['class:Campaign\\Yaml\\Wired'],
+            self::targetsFrom($fixture, NodeId::forFile($fixture->path('docker-compose.yml')), EdgeType::References),
+        );
+    }
 }
